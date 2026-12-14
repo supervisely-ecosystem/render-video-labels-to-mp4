@@ -147,6 +147,7 @@ def render_video_labels_to_mp4(api: sly.Api, task_id, context, state, app_logger
 
     obj_to_color = {}
     exist_colors = []
+    skipped_geometries = set()
     video = None
     font = ImageFont.truetype(absolute_font_path, font_size)
 
@@ -181,10 +182,7 @@ def render_video_labels_to_mp4(api: sly.Api, task_id, context, state, app_logger
                                 color = obj_to_color[fig.video_object.key]
 
                         bbox = None
-                        if (
-                            fig.geometry.geometry_name() == BITMAP
-                            or fig.geometry.geometry_name() == "polygon"
-                        ):
+                        if fig.geometry.geometry_name() in [BITMAP, "polygon", "alpha_mask"]:
                             mask = np.zeros(frame_np.shape, dtype=np.uint8)
                             fig.geometry.draw(mask, color)
                             frame_np = cv2.addWeighted(frame_np, 1, mask, OPACITY, 0)
@@ -203,12 +201,28 @@ def render_video_labels_to_mp4(api: sly.Api, task_id, context, state, app_logger
                             else:
                                 fig.geometry.draw(frame_np, color, thickness=THICKNESS)
 
-                        else:
-                            raise TypeError(
-                                "Geometry type {} not supported".format(
-                                    fig.geometry.geometry_name()
+                        elif fig.geometry.geometry_name() in ["graph", "cuboid_2d"]:
+                            # Edges come from the class's keypoint template, so pass it as config.
+                            bbox = fig.geometry.to_bbox()
+                            config = fig.video_object.obj_class.geometry_config or None
+                            try:
+                                fig.geometry.draw(
+                                    frame_np, color, thickness=THICKNESS, config=config
                                 )
-                            )
+                            except ValueError:
+                                # Graph has nodes missing from the template: draw nodes only.
+                                fig.geometry.draw(frame_np, color, thickness=THICKNESS)
+
+                        else:
+                            geometry_name = fig.geometry.geometry_name()
+                            if geometry_name not in skipped_geometries:
+                                skipped_geometries.add(geometry_name)
+                                app_logger.warn(
+                                    "Geometry type {} not supported, its figures are skipped".format(
+                                        geometry_name
+                                    )
+                                )
+                            continue
 
                         if SHOW_NAMES == True:
                             # tl = 1  # line/font thickness
